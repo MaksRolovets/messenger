@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Мессенджер (тест)</title>
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f0f2f5;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    #app {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+    #sidebar {
+      width: 320px;
+      background: white;
+      border-right: 1px solid #ddd;
+      display: flex;
+      flex-direction: column;
+    }
+    #sidebar-header {
+      padding: 16px;
+      background: #0084ff;
+      color: white;
+      font-weight: bold;
+    }
+    #my-id {
+      padding: 12px 16px;
+      border-bottom: 1px solid #eee;
+      background: #fafafa;
+    }
+    #my-id input {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+    #users-list, #dialogs-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 0;
+    }
+    .user-item, .dialog-item {
+      padding: 12px 16px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .user-item:hover, .dialog-item:hover {
+      background: #f0f0f0;
+    }
+    .dialog-item.active {
+      background: #e6f3ff;
+      border-left: 4px solid #0084ff;
+    }
+    #chat {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #e5ddd5; /* классический whatsapp фон */
+    }
+    #chat-header {
+      padding: 12px 16px;
+      background: #0084ff;
+      color: white;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    #messages {
+      flex: 1;
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: #121212;
+    }
+    .message {
+      max-width: 70%;
+      padding: 10px 14px;
+      border-radius: 18px;
+      position: relative;
+      word-wrap: break-word;
+    }
+    .message.sent {
+      align-self: flex-end;
+      background: #dcf8c6;
+      border-bottom-right-radius: 4px;
+    }
+    .message.received {
+      align-self: flex-start;
+      background: white;
+      border-bottom-left-radius: 4px;
+    }
+    .message .time {
+      font-size: 11px;
+      color: #666;
+      margin-top: 4px;
+      text-align: right;
+    }
+    #input-area {
+      padding: 12px 16px;
+      background: white;
+      display: flex;
+      gap: 12px;
+      border-top: 1px solid #ddd;
+    }
+    #message-input {
+      flex: 1;
+      padding: 12px 16px;
+      border: 1px solid #ccc;
+      border-radius: 24px;
+      outline: none;
+    }
+    #send-btn {
+      background: #0084ff;
+      color: white;
+      border: none;
+      border-radius: 50%;
+      width: 48px;
+      height: 48px;
+      cursor: pointer;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #status {
+      padding: 8px 16px;
+      background: #fff3cd;
+      color: #856404;
+      font-size: 14px;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+<div id="app">
+  <aside id="sidebar">
+    <div id="sidebar-header">Мессенджер</div>
+    
+    <div id="my-id">
+      <label>Мой user ID:</label>
+      <input type="number" id="myUserId" placeholder="Введи свой ID" value="1">
+    </div>
+
+    <div id="status">Статус: не подключён</div>
+
+    <div id="users-list">
+      <h3 style="padding:12px 16px; color:#555">Пользователи</h3>
+      <!-- сюда будут пользователи -->
+    </div>
+
+    <div id="dialogs-list">
+      <h3 style="padding:12px 16px; color:#555">Диалоги</h3>
+      <!-- сюда будут диалоги -->
+    </div>
+  </aside>
+
+  <main id="chat">
+    <div id="chat-header" class="hidden">
+      <div id="chat-title">Выберите диалог</div>
+    </div>
+
+    <div id="messages"></div>
+
+    <div id="input-area" class="hidden">
+      <input type="text" id="message-input" placeholder="Напишите сообщение..."/>
+      <button id="send-btn">➤</button>
+    </div>
+  </main>
+</div>
+
+<script>
+// === Настройки ===
+const API_BASE = "http://127.0.0.1:8000";   // ← поменяй если порт другой
+let currentUserId = null;
+let ws = null;
+let currentDialogId = null;
+
+// DOM элементы
+const myIdInput      = document.getElementById("myUserId");
+const statusEl       = document.getElementById("status");
+const usersList      = document.getElementById("users-list");
+const dialogsList    = document.getElementById("dialogs-list");
+const messagesArea   = document.getElementById("messages");
+const chatHeader     = document.getElementById("chat-header");
+const chatTitle      = document.getElementById("chat-title");
+const inputArea      = document.getElementById("input-area");
+const msgInput       = document.getElementById("message-input");
+const sendBtn        = document.getElementById("send-btn");
+
+// Утилиты
+function formatTime(isoString) {
+  if (!isoString) return "";
+  const d = new Date(isoString);
+  return d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+}
+
+function addMessage(msg, isMine) {
+  const div = document.createElement("div");
+  div.className = `message ${isMine ? "sent" : "received"}`;
+  div.innerHTML = `
+    ${msg.text}
+    <div class="time">${formatTime(msg.timestamp)}</div>
+  `;
+  messagesArea.appendChild(div);
+  messagesArea.scrollTop = messagesArea.scrollHeight;
+}
+
+function clearMessages() {
+  messagesArea.innerHTML = "";
+}
+
+// Загрузка списка пользователей
+async function loadUsers() {
+  try {
+    const r = await fetch(`${API_BASE}/users`);
+    const users = await r.json();
+    usersList.innerHTML = `<h3 style="padding:12px 16px; color:#555">Пользователи</h3>`;
+    
+    users.forEach(u => {
+      if (u.id === currentUserId) return; // себя не показываем
+      
+      const div = document.createElement("div");
+      div.className = "user-item";
+      div.innerHTML = `<strong>${u.username}</strong> (id: ${u.id})`;
+      div.onclick = () => createPrivateDialog(u.id);
+      usersList.appendChild(div);
+    });
+  } catch(e) {
+    console.error("Ошибка загрузки пользователей", e);
+  }
+}
+
+// Загрузка диалогов текущего пользователя
+async function loadDialogs() {
+  if (!currentUserId) return;
+  
+  try {
+    const r = await fetch(`${API_BASE}/dialogs/${currentUserId}/dialogs`);
+    const dialogs = await r.json();
+    
+    dialogsList.innerHTML = `<h3 style="padding:12px 16px; color:#555">Диалоги</h3>`;
+    
+    dialogs.forEach(d => {
+      const div = document.createElement("div");
+      div.className = "dialog-item";
+      if (d.id === currentDialogId) div.classList.add("active");
+      
+      div.innerHTML = d.is_group 
+        ? `Группа #${d.id}`
+        : `Диалог #${d.id}`;
+      
+      div.onclick = () => openDialog(d.id);
+      dialogsList.appendChild(div);
+    });
+  } catch(e) {
+    console.error("Ошибка загрузки диалогов", e);
+  }
+}
+
+// Создание приватного диалога
+async function createPrivateDialog(otherUserId) {
+  if (!currentUserId) {
+    alert("Сначала введите свой ID");
+    return;
+  }
+  
+  try {
+    const r = await fetch(`${API_BASE}/dialogs/private`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ ui1: currentUserId, ui2: otherUserId })
+    });
+    
+    if (!r.ok) throw new Error(await r.text());
+    
+    const data = await r.json();
+    alert(`Диалог создан: #${data.dialog_id}`);
+    loadDialogs();
+    openDialog(data.dialog_id);
+  } catch(e) {
+    alert("Не удалось создать диалог\n" + e.message);
+  }
+}
+
+// Открытие диалога
+async function openDialog(dialogId) {
+  currentDialogId = dialogId;
+  clearMessages();
+  chatHeader.classList.remove("hidden");
+  inputArea.classList.remove("hidden");
+  
+  // Заголовок (пока простой)
+  chatTitle.textContent = `Диалог #${dialogId}`;
+  
+  // подсветка активного диалога
+  document.querySelectorAll(".dialog-item").forEach(el => el.classList.remove("active"));
+  const active = [...document.querySelectorAll(".dialog-item")].find(el => 
+    el.textContent.includes(dialogId)
+  );
+  if (active) active.classList.add("active");
+
+  // Загрузка истории
+  try {
+    const r = await fetch(
+      `${API_BASE}/dialogs/${dialogId}/messages?user_id=${currentUserId}&limit=50`
+    );
+    if (!r.ok) throw new Error(await r.text());
+    
+    const messages = await r.json();
+    messages.forEach(m => {
+      const isMine = m.sender_id === currentUserId;
+      addMessage({text: m.text, timestamp: m.timestamp}, isMine);
+    });
+  } catch(e) {
+    console.error("Ошибка загрузки сообщений", e);
+    messagesArea.innerHTML = "<p style='color:red; text-align:center'>Нет доступа или ошибка</p>";
+  }
+}
+
+// WebSocket
+function connectWebSocket() {
+  if (!currentUserId) return;
+  
+  if (ws) {
+    ws.close();
+  }
+  
+  ws = new WebSocket(`ws://127.0.0.1:8000/ws/${currentUserId}`);
+  // если бэк на другом порту → ws://127.0.0.1:8000/ws/${currentUserId}
+
+  ws.onopen = () => {
+    statusEl.textContent = "Статус: подключён";
+    statusEl.style.background = "#d4edda";
+    statusEl.style.color = "#155724";
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      
+      if (data.type === "message") {
+        if (data.dialog_id === currentDialogId) {
+          const isMine = data.sender_id === currentUserId;
+          addMessage({
+            text: data.text,
+            timestamp: data.timestamp
+          }, isMine);
+        }
+        // можно добавить уведомление о новом сообщении в другом чате
+      } else if (data.error) {
+        console.warn("Ошибка от сервера:", data.error);
+      }
+    } catch(e) {
+      console.error("Ошибка парсинга ws сообщения", e);
+    }
+  };
+
+  ws.onclose = () => {
+    statusEl.textContent = "Статус: отключён";
+    statusEl.style.background = "#f8d7da";
+    statusEl.style.color = "#721c24";
+  };
+
+  ws.onerror = (e) => {
+    console.error("WebSocket ошибка", e);
+  };
+}
+
+// Отправка сообщения
+async function sendMessage() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    alert("Нет соединения с сервером");
+    return;
+  }
+  if (!currentDialogId) {
+    alert("Выберите диалог");
+    return;
+  }
+  
+  const text = msgInput.value.trim();
+  if (!text) return;
+  
+  ws.send(JSON.stringify({
+    dialog_id: currentDialogId,
+    text: text
+  }));
+  
+  msgInput.value = "";
+}
+
+// События
+myIdInput.addEventListener("change", () => {
+  currentUserId = parseInt(myIdInput.value);
+  if (currentUserId) {
+    loadUsers();
+    loadDialogs();
+    connectWebSocket();
+  }
+});
+
+sendBtn.onclick = sendMessage;
+msgInput.addEventListener("keypress", e => {
+  if (e.key === "Enter") sendMessage();
+});
+
+// Инициализация
+if (myIdInput.value) {
+  currentUserId = parseInt(myIdInput.value);
+  loadUsers();
+  loadDialogs();
+  connectWebSocket();
+}
+</script>
+</body>
+</html>
